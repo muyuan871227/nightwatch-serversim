@@ -11,11 +11,12 @@
     relay    → broadcasts state_update to all browsers
     browser  → renders the server state (dumb terminal)
 
-  Two independent <script> blocks:
-    ① LOGIC  — pure, DOM-free, defines __DELTA_GAME_CONFIG__. sim-service
-               fetches this HTML and runs this. NO clik, NO Phaser, NO DOM.
-    ② RENDER — browser-only (guarded by typeof document). WebSocket client
-               + plain-canvas renderer + input capture.
+  Two independent script blocks (do NOT write the literal tag in comments —
+  a naive HTML script extractor on the sim-service side will mis-grab it):
+    Block 1 — LOGIC: pure, DOM-free, defines __DELTA_GAME_CONFIG__.
+              sim-service fetches this HTML and runs this. No clik / DOM.
+    Block 2 — RENDER: browser-only (guarded by typeof document). WebSocket
+              client + plain-canvas renderer + input capture.
 
   Why no clik/Phaser: server_sim moves the game loop + logic onto the
   server. clik is a client-side engine that expects to own loop+logic+
