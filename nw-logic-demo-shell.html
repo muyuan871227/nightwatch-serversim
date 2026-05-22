@@ -1,0 +1,1355 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sharky Server Sim Snake Demo</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background: #091018;
+      color: #e8f1f8;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      overflow: hidden;
+    }
+    button, input, select {
+      font: inherit;
+    }
+    .setup {
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      padding: 28px;
+    }
+    .setup-card {
+      width: min(760px, 100%);
+      background: #111a24;
+      border: 1px solid #273442;
+      border-radius: 8px;
+      padding: 24px;
+      box-shadow: 0 24px 80px rgba(0, 0, 0, 0.32);
+    }
+    h1 {
+      margin: 0 0 8px;
+      font-size: 24px;
+      color: #6ee7a8;
+    }
+    .lead {
+      margin: 0 0 20px;
+      color: #9ab0c3;
+      line-height: 1.55;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 14px;
+    }
+    .field {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .field.full { grid-column: 1 / -1; }
+    label {
+      color: #8fa6bb;
+      font-size: 11px;
+      letter-spacing: .08em;
+      text-transform: uppercase;
+    }
+    input, select {
+      width: 100%;
+      border: 1px solid #334456;
+      border-radius: 6px;
+      color: #edf8ff;
+      background: #0b131c;
+      padding: 10px 12px;
+      outline: none;
+    }
+    input:focus, select:focus {
+      border-color: #3fd17f;
+      box-shadow: 0 0 0 2px rgba(63, 209, 127, 0.16);
+    }
+    .actions {
+      margin-top: 18px;
+      display: flex;
+      gap: 10px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+    .btn {
+      border: 0;
+      border-radius: 6px;
+      padding: 11px 18px;
+      background: #238636;
+      color: #fff;
+      cursor: pointer;
+    }
+    .btn.secondary { background: #1f6feb; }
+    .btn.ghost {
+      background: #17212d;
+      border: 1px solid #334456;
+    }
+    .btn:disabled {
+      opacity: .45;
+      cursor: not-allowed;
+    }
+    .hint {
+      margin-top: 16px;
+      color: #7e93a6;
+      font-size: 12px;
+      line-height: 1.55;
+    }
+    .game {
+      display: none;
+      min-height: 100vh;
+      grid-template-columns: minmax(420px, 1fr) 360px;
+    }
+    .stage {
+      position: relative;
+      min-width: 0;
+      background: #071019;
+    }
+    canvas {
+      width: 100%;
+      height: 100vh;
+      display: block;
+      background: #071019;
+      touch-action: none;
+    }
+    .hud {
+      position: absolute;
+      left: 16px;
+      top: 16px;
+      display: flex;
+      gap: 8px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+    .pill {
+      padding: 7px 10px;
+      border: 1px solid rgba(255, 255, 255, .12);
+      border-radius: 999px;
+      background: rgba(7, 16, 25, .74);
+      backdrop-filter: blur(10px);
+      color: #dcecff;
+      font-size: 12px;
+    }
+    .pill.good { color: #6ee7a8; }
+    .pill.warn { color: #f1c76f; }
+    .pill.bad { color: #ff7b72; }
+    .panel {
+      border-left: 1px solid #223041;
+      background: #0d151f;
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+    }
+    .bar {
+      padding: 12px 14px;
+      border-bottom: 1px solid #223041;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: #ff7b72;
+      flex: 0 0 auto;
+    }
+    .dot.ok { background: #3fd17f; }
+    .status {
+      flex: 1;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      color: #9ab0c3;
+      font-size: 12px;
+    }
+    .section {
+      padding: 13px 14px;
+      border-bottom: 1px solid #223041;
+    }
+    .section h3 {
+      margin: 0 0 10px;
+      color: #8fa6bb;
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: .08em;
+    }
+    .metrics {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+    .metric {
+      background: #111d29;
+      border: 1px solid #223041;
+      border-radius: 6px;
+      padding: 8px;
+      min-width: 0;
+    }
+    .metric-label {
+      color: #7e93a6;
+      font-size: 10px;
+      margin-bottom: 3px;
+    }
+    .metric-value {
+      color: #e8f1f8;
+      font-size: 16px;
+      font-weight: 700;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .players {
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+    .player {
+      display: grid;
+      grid-template-columns: 12px 1fr auto;
+      align-items: center;
+      gap: 8px;
+      color: #d8e6f2;
+      font-size: 12px;
+    }
+    .swatch {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+    }
+    .logs {
+      flex: 1;
+      min-height: 140px;
+      overflow: auto;
+      padding: 12px 14px;
+      color: #9ab0c3;
+      font-size: 11px;
+      line-height: 1.45;
+    }
+    .log.good { color: #6ee7a8; }
+    .log.warn { color: #f1c76f; }
+    .log.bad { color: #ff7b72; }
+    @media (max-width: 900px) {
+      body { overflow: auto; }
+      .game { grid-template-columns: 1fr; }
+      canvas { height: 62vh; }
+      .panel { border-left: 0; border-top: 1px solid #223041; }
+      .grid { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <section id="setup" class="setup">
+    <div class="setup-card">
+      <h1>Server Sim Snake Demo</h1>
+      <p class="lead">
+        A standalone two-player relay + sim-service smoke test. It does not call the Sharky product API:
+        the page itself provides <code>window.__DELTA_GAME_CONFIG__</code>, and both players only talk to the relay WebSocket.
+      </p>
+
+      <div class="grid">
+        <div class="field">
+          <label for="relay-url">Relay WebSocket</label>
+          <input id="relay-url" value="wss://sg-relay-1.sharky.gg" autocomplete="off">
+        </div>
+        <div class="field">
+          <label for="room-key">Room Key</label>
+          <input id="room-key" autocomplete="off">
+        </div>
+        <div class="field">
+          <label for="user-id">User ID</label>
+          <input id="user-id" autocomplete="off">
+        </div>
+        <div class="field">
+          <label for="role-select">Role</label>
+          <select id="role-select">
+            <option value="host">Host</option>
+            <option value="client">Player</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="player-name">Player Name</label>
+          <input id="player-name" autocomplete="off">
+        </div>
+        <div class="field full">
+          <label for="game-url">Sim Game URL</label>
+          <input id="game-url" autocomplete="off">
+        </div>
+      </div>
+
+      <div class="actions">
+        <button id="connect-btn" class="btn">Connect with server_sim</button>
+        <button id="copy-host-btn" class="btn secondary">Copy host link</button>
+        <button id="copy-client-btn" class="btn secondary">Copy player link</button>
+        <button id="reset-room-btn" class="btn ghost">New room</button>
+      </div>
+
+      <p class="hint">
+        Open the host link in one tab and the player link in another. After both players are connected,
+        only the host can click Start. Move with WASD, arrow keys, or the pointer over the canvas.
+      </p>
+    </div>
+  </section>
+
+  <section id="game" class="game">
+    <main class="stage">
+      <canvas id="canvas"></canvas>
+      <div class="hud">
+        <span id="mode-pill" class="pill warn">server_sim pending</span>
+        <span id="phase-pill" class="pill">phase: lobby</span>
+        <span id="role-pill" class="pill">role: -</span>
+        <span id="players-pill" class="pill">players: 0/2</span>
+        <span id="room-pill" class="pill"></span>
+      </div>
+    </main>
+    <aside class="panel">
+      <div class="bar">
+        <span id="conn-dot" class="dot"></span>
+        <span id="status-text" class="status">Disconnected</span>
+        <button id="start-btn" class="btn secondary">Start</button>
+        <button id="disconnect-btn" class="btn ghost">Disconnect</button>
+      </div>
+
+      <div class="section">
+        <h3>Network</h3>
+        <div class="metrics">
+          <div class="metric">
+            <div class="metric-label">Relay RTT</div>
+            <div id="relay-rtt" class="metric-value">-</div>
+          </div>
+          <div class="metric">
+            <div class="metric-label">Input ACK</div>
+            <div id="input-rtt" class="metric-value">-</div>
+          </div>
+          <div class="metric">
+            <div class="metric-label">State Hz</div>
+            <div id="state-hz" class="metric-value">-</div>
+          </div>
+          <div class="metric">
+            <div class="metric-label">Snapshot</div>
+            <div id="snapshot-size" class="metric-value">-</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="section">
+        <h3>Simulation</h3>
+        <div class="metrics">
+          <div class="metric">
+            <div class="metric-label">Authority</div>
+            <div id="authority" class="metric-value">-</div>
+          </div>
+          <div class="metric">
+            <div class="metric-label">Tick</div>
+            <div id="tick" class="metric-value">0</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="section">
+        <h3>Players</h3>
+        <div id="players" class="players"></div>
+      </div>
+
+      <div id="logs" class="logs"></div>
+    </aside>
+  </section>
+
+  <script>
+
+(function defineNightWatchConfig() {
+  'use strict';
+
+  // ─── World / pacing ──────────────────────────────────────────────────
+  var W = 960, H = 720;
+  var BASE_X = W / 2, BASE_Y = H / 2, BASE_RADIUS = 56;
+  var DEPOSIT_RANGE = 92;
+  var DAY_SEC = 45, NIGHT_SEC = 70, SKILLPICK_SEC = 9;
+  var TOTAL_NIGHTS = 2;
+
+  // ─── Player ──────────────────────────────────────────────────────────
+  var PLAYER_HP_MAX = 100, PLAYER_SPEED = 210, PLAYER_RADIUS = 14;
+  var RESPAWN_SEC = 8;
+  var SWORD_RANGE = 58, SWORD_ARC = 1.4, SWORD_COOLDOWN = 0.36;
+  var SWORD_DPS = [12, 26, 55];
+  var SWORD_UPG = [null, { wood: 25, xp: 8 }, { wood: 80, xp: 28 }];
+  var BASE_HP_LV = [500, 950, 1900];
+  var BASE_UPG = [null, { wood: 60, xp: 20 }, { wood: 170, xp: 75 }];
+
+  // ─── Resources ───────────────────────────────────────────────────────
+  var TREE_COUNT = 16, TREE_HP = 3, TREE_WOOD = 4;
+  var COW_COUNT = 6, MEAT_HEAL = 26;
+
+  // ─── Zombies ─────────────────────────────────────────────────────────
+  var Z_BASIC = { hp: 38, dmg: 7, speed: 54, xp: 2, r: 12 };
+  var Z_BOSS  = { hp: 175, dmg: 13, speed: 46, xp: 12, r: 19 };
+  var Z_MEGA  = { hp: 680, dmg: 28, speed: 36, xp: 50, r: 30 };
+  // WAVES[night-1][wave-1] = {basic, boss, mega}
+  var WAVES = [
+    [ { basic: 6, boss: 0, mega: 0 }, { basic: 9, boss: 0, mega: 0 }, { basic: 12, boss: 1, mega: 0 } ],
+    [ { basic: 8, boss: 0, mega: 0 }, { basic: 12, boss: 1, mega: 0 }, { basic: 14, boss: 2, mega: 1 } ],
+  ];
+
+  // ─── Skills ──────────────────────────────────────────────────────────
+  var SKILLS = ['life', 'shield', 'strength', 'speed'];
+  var SKILL_MAX_STACK = 3, SKILL_PER_LAYER = 0.10;
+
+  // ─── Pure helpers ────────────────────────────────────────────────────
+  function dist(ax, ay, bx, by) { var dx = ax - bx, dy = ay - by; return Math.sqrt(dx * dx + dy * dy); }
+  function clamp(v, mn, mx) { return v < mn ? mn : v > mx ? mx : v; }
+  function hashStr(s) {
+    var h = 0; s = String(s || '');
+    for (var i = 0; i < s.length; i++) h = ((h << 5) - h + s.charCodeAt(i)) | 0;
+    return h >>> 0;
+  }
+  function rng(state) {
+    state.rngSeed = (state.rngSeed * 1664525 + 1013904223) | 0;
+    return ((state.rngSeed >>> 0) % 1000000) / 1000000;
+  }
+  function colorForUser(uid) { return 'hsl(' + (hashStr(uid) % 360) + ' 72% 60%)'; }
+
+  function spawnTrees(state) {
+    state.trees = [];
+    for (var i = 0; i < TREE_COUNT; i++) {
+      var x, y, ok = false;
+      for (var t = 0; t < 24 && !ok; t++) {
+        x = 60 + rng(state) * (W - 120);
+        y = 60 + rng(state) * (H - 120);
+        ok = dist(x, y, BASE_X, BASE_Y) > 155;
+      }
+      state.trees.push({ id: i, x: x, y: y, hp: TREE_HP, alive: true });
+    }
+  }
+  function spawnCows(state) {
+    state.cows = [];
+    for (var i = 0; i < COW_COUNT; i++) {
+      var x, y, ok = false;
+      for (var t = 0; t < 24 && !ok; t++) {
+        x = 80 + rng(state) * (W - 160);
+        y = 80 + rng(state) * (H - 160);
+        ok = dist(x, y, BASE_X, BASE_Y) > 135;
+      }
+      state.cows.push({ id: i, x: x, y: y, alive: true });
+    }
+  }
+
+  function playerMaxHp(p)   { return PLAYER_HP_MAX * (1 + (p.skills.life || 0) * SKILL_PER_LAYER); }
+  function playerSpeed(p)   { return PLAYER_SPEED  * (1 + (p.skills.speed || 0) * SKILL_PER_LAYER); }
+  function playerSwordDmg(p){ return SWORD_DPS[p.swordLevel - 1] * (1 + (p.skills.strength || 0) * SKILL_PER_LAYER); }
+  function playerDmgTaken(p, raw) { return raw * Math.max(0.1, 1 - (p.skills.shield || 0) * SKILL_PER_LAYER); }
+  function nightScale(night) { return Math.pow(1.18, (night || 1) - 1); }
+
+  function spawnZombie(state, kind) {
+    var cfg = kind === 'mega' ? Z_MEGA : kind === 'boss' ? Z_BOSS : Z_BASIC;
+    var edge = Math.floor(rng(state) * 4), x, y;
+    if (edge === 0) { x = rng(state) * W; y = -20; }
+    else if (edge === 1) { x = W + 20; y = rng(state) * H; }
+    else if (edge === 2) { x = rng(state) * W; y = H + 20; }
+    else { x = -20; y = rng(state) * H; }
+    var sc = nightScale(state.night);
+    state.zombies.push({
+      id: state._zid++, kind: kind, x: x, y: y,
+      hp: cfg.hp * sc, hpMax: cfg.hp * sc, dmg: cfg.dmg * sc,
+      speed: cfg.speed, r: cfg.r, xp: cfg.xp, attackCd: 0,
+    });
+  }
+  function buildWaveQueue(state, comp) {
+    var pc = Math.max(1, Object.keys(state.players || {}).length);
+    var scale = Math.min(1.6, 0.6 + pc * 0.15);
+    var basicN = Math.round((comp.basic || 0) * scale);
+    var q = [], i;
+    var span = Math.max(8, Math.min(20, (basicN + (comp.boss || 0) + (comp.mega || 0)) * 0.6));
+    for (i = 0; i < (comp.mega || 0); i++) q.push({ type: 'mega', t: 1 + i * 2 });
+    for (i = 0; i < (comp.boss || 0); i++) q.push({ type: 'boss', t: 2 + i * 1.5 });
+    for (i = 0; i < basicN; i++) q.push({ type: 'basic', t: 0.5 + (i / Math.max(1, basicN)) * span });
+    q.sort(function (a, b) { return a.t - b.t; });
+    state._waveQueue = q;
+    state._waveTimer = 0;
+  }
+  function transitionToNight(state) {
+    state.innerPhase = 'night';
+    state.wave = 1;
+    state.phaseTimer = NIGHT_SEC;
+    buildWaveQueue(state, WAVES[state.night - 1][0]);
+    for (var uid in state.players) state.players[uid].pickedThisWave = false;
+    state.message = 'Night ' + state.night + ' — wave 1';
+  }
+  function transitionToSkillpick(state) {
+    state.innerPhase = 'skillpick';
+    state.phaseTimer = SKILLPICK_SEC;
+    state.zombies = [];
+    for (var uid in state.players) state.players[uid].pickedThisWave = false;
+    state.message = 'Pick a skill (1-4)';
+  }
+  function continueToNextWave(state) {
+    state.wave++;
+    state.innerPhase = 'night';
+    state.phaseTimer = NIGHT_SEC;
+    var comp = WAVES[state.night - 1][state.wave - 1];
+    if (comp) buildWaveQueue(state, comp);
+    state.message = 'Night ' + state.night + ' — wave ' + state.wave;
+  }
+  function advanceAfterWave(state) {
+    if (state.wave < 3) {
+      transitionToSkillpick(state);
+    } else if (state.night >= TOTAL_NIGHTS) {
+      state.phase = 'won'; state._phase = 'won';
+      state.message = 'VICTORY — survived ' + TOTAL_NIGHTS + ' nights';
+    } else {
+      state.night++;
+      state.innerPhase = 'day';
+      state.wave = 0;
+      state.phaseTimer = DAY_SEC;
+      for (var i = 0; i < state.trees.length; i++) {
+        if (!state.trees[i].alive && rng(state) < 0.55) { state.trees[i].alive = true; state.trees[i].hp = TREE_HP; }
+      }
+      for (var c = 0; c < state.cows.length; c++) {
+        if (!state.cows[c].alive && rng(state) < 0.55) state.cows[c].alive = true;
+      }
+      state.message = 'Day ' + state.night + ' — gather + upgrade';
+    }
+  }
+
+  function spawnPlayer(state, uid, info) {
+    var h = hashStr(uid);
+    var ang = (h / 4294967296) * Math.PI * 2;
+    var r = 92 + (h >>> 8) % 34;
+    return {
+      user_id: uid,
+      name: (info && info.name) || uid,
+      role: String((info && info.role) || 'client').toLowerCase() === 'host' ? 'host' : 'client',
+      x: BASE_X + Math.cos(ang) * r, y: BASE_Y + Math.sin(ang) * r,
+      dx: 0, dy: 0, facing: 0,
+      hp: PLAYER_HP_MAX, hpMax: PLAYER_HP_MAX, alive: true, respawnTimer: 0,
+      swingTimer: 0, swingFx: 0,
+      swordLevel: 1, privateWood: 0, privateXp: 0, meat: 0,
+      skills: { life: 0, shield: 0, strength: 0, speed: 0 },
+      pickedThisWave: false, kills: 0, deaths: 0,
+      color: colorForUser(uid),
+    };
+  }
+
+  function ensureState(state) {
+    if (!state || typeof state !== 'object') state = {};
+    if (!state.players || typeof state.players !== 'object') state.players = {};
+    if (!Array.isArray(state.trees)) state.trees = [];
+    if (!Array.isArray(state.cows)) state.cows = [];
+    if (!Array.isArray(state.zombies)) state.zombies = [];
+    if (!Array.isArray(state.meatDrops)) state.meatDrops = [];
+    if (!state.base) state.base = { hp: BASE_HP_LV[0], hpMax: BASE_HP_LV[0], level: 1 };
+    if (typeof state.phase !== 'string') state.phase = 'lobby';
+    state._phase = state.phase;
+    return state;
+  }
+
+  // ─── Game config (sim-service contract) ──────────────────────────────
+  window.__DELTA_GAME_CONFIG__ = {
+    id: 'nightwatch-server-sim',
+    title: 'NightWatch · 8P Coop',
+    capabilities: ['relay', 'server_sim'],
+    minPlayers: 1,
+    maxPlayers: 8,
+    tickRate: 30,
+    snapshotRateHz: 20,
+    networkProfile: { class: 'realtime', authority: 'server_sim', usesContinuousTick: true, recommendedSnapshotRateHz: 20 },
+
+    initState: function () {
+      var state = ensureState({
+        phase: 'lobby', _phase: 'lobby',
+        innerPhase: 'day', night: 1, wave: 0, phaseTimer: DAY_SEC,
+        base: { hp: BASE_HP_LV[0], hpMax: BASE_HP_LV[0], level: 1 },
+        publicWood: 0, publicXp: 0,
+        trees: [], cows: [], zombies: [], meatDrops: [],
+        players: {}, hostUserId: '',
+        tick: 0, startedAt: 0, result: '', message: 'Waiting for host to start.',
+        rngSeed: 1337, _zid: 0, _waveQueue: [], _waveTimer: 0,
+        // world consts echoed for the renderer
+        world: { w: W, h: H, baseX: BASE_X, baseY: BASE_Y, baseR: BASE_RADIUS, depositRange: DEPOSIT_RANGE },
+      });
+      spawnTrees(state);
+      spawnCows(state);
+      return state;
+    },
+
+    initPlayer: function (userId, info) {
+      return spawnPlayer({ rngSeed: 1 }, userId, info);
+    },
+
+    onAction: function (state, action, userId) {
+      state = ensureState(state);
+      var type = String((action && action.type) || '');
+      var uid = String(userId || (action && action.user_id) || '');
+      if (!uid) return state;
+      if (!state.players[uid]) state.players[uid] = spawnPlayer(state, uid, action);
+      var p = state.players[uid];
+      if (action && action.name) p.name = action.name;
+      if (action && String(action.role || '').toLowerCase() === 'host') {
+        p.role = 'host';
+        if (!state.hostUserId) state.hostUserId = uid;
+      }
+      if (!state.hostUserId) state.hostUserId = uid;
+
+      if (type === 'JOIN') {
+        state.message = state.phase === 'lobby'
+          ? 'Lobby — host presses Start (' + Object.keys(state.players).length + ' in room)'
+          : state.message;
+        return state;
+      }
+      if (type === 'START') {
+        if (state.phase !== 'lobby') return state;
+        if (uid !== state.hostUserId && p.role !== 'host') { state.message = 'Only host can start.'; return state; }
+        state.phase = 'playing'; state._phase = 'playing';
+        state.innerPhase = 'day'; state.night = 1; state.wave = 0;
+        state.phaseTimer = DAY_SEC;
+        state.startedAt = state.tick;
+        state.message = 'Day 1 — gather wood, hunt cows';
+        return state;
+      }
+      if (type === 'RESTART') {
+        if (uid !== state.hostUserId && p.role !== 'host') return state;
+        var keepPlayers = state.players, fresh = this.initState();
+        fresh.players = {};
+        for (var ku in keepPlayers) fresh.players[ku] = spawnPlayer(fresh, ku, keepPlayers[ku]);
+        fresh.hostUserId = state.hostUserId;
+        return fresh;
+      }
+      if (state.phase !== 'playing') return state;
+
+      if (type === 'MOVE') {
+        var dx = Number(action.dx) || 0, dy = Number(action.dy) || 0;
+        var len = Math.hypot(dx, dy);
+        if (len > 0.001) { p.dx = dx / len; p.dy = dy / len; p.facing = Math.atan2(p.dy, p.dx); }
+        else { p.dx = 0; p.dy = 0; }
+        return state;
+      }
+      if (type === 'STOP') { p.dx = 0; p.dy = 0; return state; }
+
+      if (type === 'ATTACK') {
+        if (!p.alive || p.swingTimer > 0) return state;
+        if (typeof action.facing === 'number') p.facing = action.facing;
+        p.swingTimer = SWORD_COOLDOWN;
+        p.swingFx = 0.22;
+        var dmg = playerSwordDmg(p), i;
+        for (i = state.zombies.length - 1; i >= 0; i--) {
+          var z = state.zombies[i];
+          if (dist(z.x, z.y, p.x, p.y) > SWORD_RANGE + z.r) continue;
+          var za = Math.atan2(z.y - p.y, z.x - p.x);
+          var zd = Math.atan2(Math.sin(za - p.facing), Math.cos(za - p.facing));
+          if (Math.abs(zd) > SWORD_ARC * 0.5) continue;
+          z.hp -= dmg;
+          if (z.hp <= 0) {
+            p.kills++; p.privateXp += z.xp; state.publicXp += Math.floor(z.xp * 0.4);
+            if (rng(state) < 0.09) state.meatDrops.push({ id: 'm' + (state._zid++), x: z.x, y: z.y, ttl: 14 });
+            state.zombies.splice(i, 1);
+          }
+        }
+        for (i = 0; i < state.trees.length; i++) {
+          var tr = state.trees[i];
+          if (!tr.alive || dist(tr.x, tr.y, p.x, p.y) > SWORD_RANGE + 10) continue;
+          var ta = Math.atan2(tr.y - p.y, tr.x - p.x);
+          if (Math.abs(Math.atan2(Math.sin(ta - p.facing), Math.cos(ta - p.facing))) > SWORD_ARC * 0.5) continue;
+          tr.hp -= 1;
+          if (tr.hp <= 0) { tr.alive = false; p.privateWood += TREE_WOOD; }
+        }
+        for (i = 0; i < state.cows.length; i++) {
+          var co = state.cows[i];
+          if (!co.alive || dist(co.x, co.y, p.x, p.y) > SWORD_RANGE + 8) continue;
+          var ca = Math.atan2(co.y - p.y, co.x - p.x);
+          if (Math.abs(Math.atan2(Math.sin(ca - p.facing), Math.cos(ca - p.facing))) > SWORD_ARC * 0.5) continue;
+          co.alive = false;
+          state.meatDrops.push({ id: 'm' + (state._zid++), x: co.x, y: co.y, ttl: 20 });
+        }
+        return state;
+      }
+      if (type === 'UPGRADE_BASE') {
+        if (dist(p.x, p.y, BASE_X, BASE_Y) > DEPOSIT_RANGE) return state;
+        var lv = state.base.level;
+        if (lv >= 3) return state;
+        var bc = BASE_UPG[lv + 1];
+        if (state.publicWood < bc.wood || state.publicXp < bc.xp) { state.message = 'Need ' + bc.wood + ' wood + ' + bc.xp + ' xp (public)'; return state; }
+        state.publicWood -= bc.wood; state.publicXp -= bc.xp;
+        state.base.level = lv + 1;
+        var add = BASE_HP_LV[lv] - BASE_HP_LV[lv - 1];
+        state.base.hpMax = BASE_HP_LV[lv];
+        state.base.hp = Math.min(state.base.hp + add, state.base.hpMax);
+        state.message = 'Base upgraded to lv' + (lv + 1);
+        return state;
+      }
+      if (type === 'UPGRADE_SWORD') {
+        if (dist(p.x, p.y, BASE_X, BASE_Y) > DEPOSIT_RANGE) return state;
+        var sl = p.swordLevel;
+        if (sl >= 3) return state;
+        var sc2 = SWORD_UPG[sl + 1];
+        if (p.privateWood < sc2.wood || p.privateXp < sc2.xp) { state.message = 'Need ' + sc2.wood + ' wood + ' + sc2.xp + ' xp (yours)'; return state; }
+        p.privateWood -= sc2.wood; p.privateXp -= sc2.xp;
+        p.swordLevel = sl + 1;
+        return state;
+      }
+      if (type === 'PICK_SKILL') {
+        if (state.innerPhase !== 'skillpick' || p.pickedThisWave) return state;
+        var sk = String(action.skill || '');
+        if (SKILLS.indexOf(sk) < 0 || (p.skills[sk] || 0) >= SKILL_MAX_STACK) return state;
+        p.skills[sk] = (p.skills[sk] || 0) + 1;
+        p.pickedThisWave = true;
+        if (sk === 'life') p.hp = Math.min(playerMaxHp(p), p.hp + PLAYER_HP_MAX * SKILL_PER_LAYER);
+        return state;
+      }
+      return state;
+    },
+
+    onTick: function (state, dt) {
+      state = ensureState(state);
+      state.tick = (state.tick || 0) + 1;
+      if (state.phase !== 'playing') return state;
+      dt = Math.min(Number(dt) || (1 / 30), 0.05);
+      var uid, i;
+
+      // ── Players: integrate movement + timers + meat + respawn ────────
+      for (uid in state.players) {
+        var p = state.players[uid];
+        if (p.swingTimer > 0) p.swingTimer = Math.max(0, p.swingTimer - dt);
+        if (p.swingFx > 0) p.swingFx = Math.max(0, p.swingFx - dt);
+        if (!p.alive) {
+          p.respawnTimer -= dt;
+          if (p.respawnTimer <= 0) {
+            p.alive = true; p.hp = playerMaxHp(p);
+            p.x = BASE_X + (rng(state) - 0.5) * 60;
+            p.y = BASE_Y + (rng(state) - 0.5) * 60;
+          }
+          continue;
+        }
+        var spd = playerSpeed(p);
+        p.x = clamp(p.x + (p.dx || 0) * spd * dt, PLAYER_RADIUS, W - PLAYER_RADIUS);
+        p.y = clamp(p.y + (p.dy || 0) * spd * dt, PLAYER_RADIUS, H - PLAYER_RADIUS);
+        // auto-deposit private wood → public when near base
+        p._depCd = (p._depCd || 0) - dt;
+        if (p.privateWood > 5 && dist(p.x, p.y, BASE_X, BASE_Y) < DEPOSIT_RANGE && p._depCd <= 0) {
+          var give = Math.min(p.privateWood, 4);
+          p.privateWood -= give; state.publicWood += give; p._depCd = 0.8;
+        }
+        // meat pickup
+        for (i = state.meatDrops.length - 1; i >= 0; i--) {
+          var md = state.meatDrops[i];
+          if (dist(md.x, md.y, p.x, p.y) < PLAYER_RADIUS + 11) { p.meat += 1; state.meatDrops.splice(i, 1); }
+        }
+        // auto-eat when hurt
+        if (p.hp < playerMaxHp(p) * 0.6 && p.meat > 0) {
+          p.meat -= 1; p.hp = Math.min(playerMaxHp(p), p.hp + MEAT_HEAL);
+        }
+      }
+      // meat ttl
+      for (i = state.meatDrops.length - 1; i >= 0; i--) {
+        state.meatDrops[i].ttl -= dt;
+        if (state.meatDrops[i].ttl <= 0) state.meatDrops.splice(i, 1);
+      }
+
+      // ── Night: spawn waves from queue ────────────────────────────────
+      if (state.innerPhase === 'night') {
+        state._waveTimer = (state._waveTimer || 0) + dt;
+        while (state._waveQueue.length && state._waveQueue[0].t <= state._waveTimer) {
+          spawnZombie(state, state._waveQueue.shift().type);
+        }
+      }
+
+      // ── Zombie AI: chase nearest player, else base ───────────────────
+      for (i = state.zombies.length - 1; i >= 0; i--) {
+        var z = state.zombies[i];
+        z.attackCd = Math.max(0, (z.attackCd || 0) - dt);
+        var tx = BASE_X, ty = BASE_Y, td = Infinity, found = false;
+        for (uid in state.players) {
+          var pl = state.players[uid];
+          if (!pl.alive) continue;
+          var d = dist(z.x, z.y, pl.x, pl.y);
+          if (d < td) { td = d; tx = pl.x; ty = pl.y; found = true; }
+        }
+        var baseDist = dist(z.x, z.y, BASE_X, BASE_Y);
+        if (!found || baseDist < td * 0.7) { tx = BASE_X; ty = BASE_Y; }
+        var mx = tx - z.x, my = ty - z.y, ml = Math.sqrt(mx * mx + my * my);
+        if (ml > 0.5) { z.x += (mx / ml) * z.speed * dt; z.y += (my / ml) * z.speed * dt; }
+        // attack
+        if (z.attackCd <= 0) {
+          var hit = false;
+          for (uid in state.players) {
+            var vp = state.players[uid];
+            if (!vp.alive) continue;
+            if (dist(z.x, z.y, vp.x, vp.y) < z.r + PLAYER_RADIUS) {
+              vp.hp -= playerDmgTaken(vp, z.dmg * 0.5);
+              z.attackCd = 0.6; hit = true;
+              if (vp.hp <= 0) { vp.alive = false; vp.deaths++; vp.respawnTimer = RESPAWN_SEC; vp.dx = 0; vp.dy = 0; }
+              break;
+            }
+          }
+          if (!hit && baseDist < z.r + BASE_RADIUS) {
+            state.base.hp -= z.dmg * 0.5;
+            z.attackCd = 0.6;
+            if (state.base.hp <= 0) { state.base.hp = 0; state.phase = 'lost'; state._phase = 'lost'; state.message = 'BASE FALLEN'; }
+          }
+        }
+      }
+
+      // ── Phase timer + transitions ────────────────────────────────────
+      state.phaseTimer -= dt;
+      if (state.innerPhase === 'night' && state.zombies.length === 0 && state._waveQueue.length === 0) {
+        advanceAfterWave(state);
+      } else if (state.phaseTimer <= 0) {
+        if (state.innerPhase === 'day') transitionToNight(state);
+        else if (state.innerPhase === 'skillpick') continueToNextWave(state);
+        else if (state.innerPhase === 'night') state.phaseTimer = 5; // grace, wait for clear
+      }
+      return state;
+    },
+
+    buildSyncState: function (state) { return ensureState(state); },
+  };
+})();
+
+</script>
+
+  <script>
+    if (typeof document !== "undefined") {
+      const $ = (id) => document.getElementById(id);
+      const setupEl = $("setup");
+      const gameEl = $("game");
+      const canvas = $("canvas");
+      const ctx = canvas.getContext("2d");
+      const params = new URLSearchParams(location.search);
+
+      const state = {
+        ws: null,
+        userId: "",
+        roomKey: "",
+        gameUrl: "",
+        role: "host",
+        latest: { players: {}, foods: [], world: { w: 1600, h: 1000 }, phase: "lobby", _phase: "lobby", tick: 0 },
+        camera: null,
+        keys: new Set(),
+        keyDownAt: {},
+        pointer: null,
+        pointerActive: false,
+        lastDir: { dx: 0, dy: 0 },
+        lastMoveAt: 0,
+        lastStateAt: 0,
+        stateIntervals: [],
+        inputSeq: 0,
+        pendingInputs: new Map(),
+        relayPingAt: 0,
+        relayPingTimer: null,
+        renderStarted: false,
+      };
+
+      function randomId(prefix) {
+        return prefix + "_" + Math.random().toString(36).slice(2, 7);
+      }
+
+      function defaultGameUrl() {
+        return location.origin + location.pathname;
+      }
+
+      function newRoomKey() {
+        return "sim:snake:" + new Date().toISOString().slice(5, 16).replace(/[-T:]/g, "") + ":" + Math.random().toString(36).slice(2, 6);
+      }
+
+      function normalizeRelayUrl(value) {
+        const url = new URL(value);
+        if (!url.pathname || url.pathname === "/") url.pathname = "/ws";
+        return url;
+      }
+
+      function log(text, kind) {
+        const el = document.createElement("div");
+        el.className = "log " + (kind || "");
+        const ts = new Date().toLocaleTimeString();
+        el.textContent = "[" + ts + "] " + text;
+        $("logs").appendChild(el);
+        $("logs").scrollTop = $("logs").scrollHeight;
+      }
+
+      function setStatus(text, ok) {
+        $("status-text").textContent = text;
+        $("conn-dot").classList.toggle("ok", !!ok);
+      }
+
+      function setMetric(id, value) {
+        $(id).textContent = value;
+      }
+
+      function initForm() {
+        $("relay-url").value = params.get("relay") || "wss://sg-relay-1.sharky.gg";
+        $("room-key").value = params.get("room") || newRoomKey();
+        $("user-id").value = params.get("user") || randomId("player");
+        $("role-select").value = params.get("role") === "client" ? "client" : "host";
+        $("player-name").value = params.get("name") || $("user-id").value;
+        $("game-url").value = params.get("game_url") || defaultGameUrl();
+      }
+
+      function buildRoleLink(role) {
+        const next = new URL(location.href);
+        next.searchParams.set("relay", $("relay-url").value.trim());
+        next.searchParams.set("room", $("room-key").value.trim());
+        next.searchParams.set("role", role);
+        next.searchParams.set("game_url", $("game-url").value.trim());
+        next.searchParams.delete("user");
+        next.searchParams.delete("name");
+        return next.toString();
+      }
+
+      function copyRoleLink(role) {
+        const link = buildRoleLink(role);
+        navigator.clipboard?.writeText(link).then(
+          () => log((role === "host" ? "Host" : "Player") + " link copied", "good"),
+          () => log(link, "warn")
+        );
+      }
+
+      function resizeCanvas() {
+        const dpr = Math.max(1, Math.min(2, window.devicePixelRatio || 1));
+        const rect = canvas.getBoundingClientRect();
+        const w = Math.max(320, Math.floor(rect.width * dpr));
+        const h = Math.max(240, Math.floor(rect.height * dpr));
+        if (canvas.width !== w || canvas.height !== h) {
+          canvas.width = w;
+          canvas.height = h;
+        }
+      }
+
+      function showGame() {
+        setupEl.style.display = "none";
+        gameEl.style.display = "grid";
+        resizeCanvas();
+        if (!state.renderStarted) {
+          state.renderStarted = true;
+          requestAnimationFrame(render);
+        }
+      }
+
+      function connect() {
+        if (state.ws && state.ws.readyState === WebSocket.OPEN) return;
+        state.userId = $("user-id").value.trim();
+        state.roomKey = $("room-key").value.trim();
+        state.gameUrl = $("game-url").value.trim();
+        state.role = $("role-select").value === "host" ? "host" : "client";
+        const name = $("player-name").value.trim() || state.userId;
+        if (!state.userId || !state.roomKey || !state.gameUrl) {
+          alert("Relay URL, room key, user ID, and game URL are required.");
+          return;
+        }
+
+        const url = normalizeRelayUrl($("relay-url").value.trim());
+        url.searchParams.set("room_key", state.roomKey);
+        url.searchParams.set("user_id", state.userId);
+        url.searchParams.set("name", name);
+        url.searchParams.set("role", state.role);
+        url.searchParams.set("sync_mode", "server_sim");
+        url.searchParams.set("game_url", state.gameUrl);
+
+        const ws = new WebSocket(url.toString());
+        state.ws = ws;
+        state.camera = null;
+        state.keys.clear();
+        state.keyDownAt = {};
+        state.pointer = null;
+        state.pointerActive = false;
+        state.lastDir = { dx: 0, dy: 0 };
+        showGame();
+        setStatus("Connecting...", false);
+        $("room-pill").textContent = state.roomKey;
+        $("role-pill").textContent = "role: " + (state.role === "host" ? "host" : "player");
+        $("start-btn").disabled = state.role !== "host";
+        log("Connecting to " + url.origin + url.pathname);
+
+        ws.onopen = () => {
+          setStatus("Connected, waiting for bootstrap", true);
+          log("WebSocket connected", "good");
+          startRelayPing();
+          setTimeout(() => sendAction("JOIN"), 250);
+        };
+        ws.onmessage = (event) => {
+          try {
+            const msg = JSON.parse(event.data);
+            handleMessage(msg);
+          } catch (err) {
+            log("Unparseable relay message", "bad");
+          }
+        };
+        ws.onerror = () => {
+          log("WebSocket error", "bad");
+        };
+        ws.onclose = (event) => {
+          setStatus("Disconnected code=" + event.code, false);
+          log("Disconnected code=" + event.code, "warn");
+          stopRelayPing();
+        };
+      }
+
+      function disconnect() {
+        stopRelayPing();
+        if (state.ws) state.ws.close();
+      }
+
+      function startRelayPing() {
+        stopRelayPing();
+        state.relayPingTimer = setInterval(() => {
+          if (!state.ws || state.ws.readyState !== WebSocket.OPEN) return;
+          state.relayPingAt = performance.now();
+          state.ws.send(JSON.stringify({ type: "ping", payload: {} }));
+        }, 2000);
+      }
+
+      function stopRelayPing() {
+        if (state.relayPingTimer) clearInterval(state.relayPingTimer);
+        state.relayPingTimer = null;
+      }
+
+      function sendAction(type, extra) {
+        if (!state.ws || state.ws.readyState !== WebSocket.OPEN) return;
+        const inputId = state.userId + ":" + (++state.inputSeq);
+        const payload = { type, input_id: inputId, role: state.role, host: state.role === "host", ...(extra || {}) };
+        state.pendingInputs.set(inputId, performance.now());
+        state.ws.send(JSON.stringify({ type: "player_action", payload }));
+      }
+
+      function sendMove(dx, dy, force) {
+        const now = performance.now();
+        const changed = Math.abs(dx - state.lastDir.dx) > 0.05 || Math.abs(dy - state.lastDir.dy) > 0.05;
+        if (!force && !changed && now - state.lastMoveAt < 160) return;
+        state.lastDir = { dx, dy };
+        state.lastMoveAt = now;
+        sendAction(Math.abs(dx) + Math.abs(dy) < 0.01 ? "STOP" : "MOVE", { dx, dy });
+      }
+
+      function handleMessage(msg) {
+        const type = msg && msg.type;
+        const payload = (msg && msg.payload) || {};
+        if (type === "network_bootstrap") {
+          const mode = payload.authority_mode || payload.sync_mode || "-";
+          const playerTotal = (payload.players || []).length || Object.keys((state.latest && state.latest.players) || {}).length;
+          $("authority").textContent = mode;
+          $("mode-pill").textContent = mode === "server_sim" ? "server_sim active" : "server_sim downgraded";
+          $("mode-pill").className = "pill " + (mode === "server_sim" ? "good" : "bad");
+          $("players-pill").textContent = "players: " + playerTotal + "/2";
+          setStatus("Connected | " + mode + " | players " + playerTotal + "/2", true);
+          if (payload.sync_mode_downgraded) {
+            log("sync_mode downgraded: " + (payload.sync_mode_downgrade_reason || "unknown"), "bad");
+          } else {
+            log("Bootstrap: " + mode, mode === "server_sim" ? "good" : "warn");
+          }
+          return;
+        }
+        if (type === "state_update") {
+          const next = payload.state || payload;
+          if (next && typeof next === "object") applyState(next);
+          return;
+        }
+        if (type === "room_snapshot") {
+          return;
+        }
+        if (type === "pong") {
+          if (state.relayPingAt) setMetric("relay-rtt", Math.round(performance.now() - state.relayPingAt) + " ms");
+          return;
+        }
+        if (type === "error") {
+          log("Relay error: " + (payload.message || payload.error || JSON.stringify(payload)), "bad");
+        }
+      }
+
+      function applyState(next) {
+        const now = performance.now();
+        if (state.lastStateAt > 0) {
+          state.stateIntervals.push(now - state.lastStateAt);
+          if (state.stateIntervals.length > 30) state.stateIntervals.shift();
+          const avg = state.stateIntervals.reduce((a, b) => a + b, 0) / state.stateIntervals.length;
+          if (avg > 0) setMetric("state-hz", (1000 / avg).toFixed(1));
+        }
+        state.lastStateAt = now;
+        state.latest = next;
+        const phase = next.phase || next._phase || "unknown";
+        const total = Object.keys(next.players || {}).length;
+        $("phase-pill").textContent = "phase: " + phase;
+        $("players-pill").textContent = "players: " + total + "/2";
+        setMetric("tick", String(next.tick || 0));
+        setMetric("snapshot-size", Math.round(JSON.stringify(next).length / 10) / 100 + " KB");
+        if (phase === "lobby" && state.role === "host") {
+          setStatus(total < 2 ? "Waiting for player 2, then click Start" : "Ready: host can click Start", true);
+        } else if (phase === "lobby") {
+          setStatus("Waiting for host to start", true);
+        }
+        ackInputs(next._last_processed_inputs || {});
+        updatePlayers();
+      }
+
+      function ackInputs(acks) {
+        const own = acks[state.userId];
+        if (!own) return;
+        for (const [id, sentAt] of state.pendingInputs) {
+          const seq = Number(String(id).split(":").pop() || 0);
+          if (seq <= Number(own)) {
+            setMetric("input-rtt", Math.round(performance.now() - sentAt) + " ms");
+            state.pendingInputs.delete(id);
+          }
+        }
+      }
+
+      function updatePlayers() {
+        const playersEl = $("players");
+        playersEl.innerHTML = "";
+        const players = state.latest.players || {};
+        for (const [uid, player] of Object.entries(players)) {
+          const row = document.createElement("div");
+          row.className = "player";
+          const swatch = document.createElement("span");
+          swatch.className = "swatch";
+          swatch.style.background = player.color || "#6ee7a8";
+          const name = document.createElement("span");
+          const role = player.role === "host" ? "host" : "player";
+          name.textContent = (uid === state.userId ? "You: " : "") + (player.name || uid) + " (" + role + ")";
+          const score = document.createElement("span");
+          score.textContent = String(player.score || 0);
+          row.append(swatch, name, score);
+          playersEl.appendChild(row);
+        }
+      }
+
+      function keyDirection() {
+        const leftAt = Math.max(state.keyDownAt.ArrowLeft || 0, state.keyDownAt.a || 0);
+        const rightAt = Math.max(state.keyDownAt.ArrowRight || 0, state.keyDownAt.d || 0);
+        const upAt = Math.max(state.keyDownAt.ArrowUp || 0, state.keyDownAt.w || 0);
+        const downAt = Math.max(state.keyDownAt.ArrowDown || 0, state.keyDownAt.s || 0);
+        let dx = rightAt > leftAt ? 1 : leftAt > rightAt ? -1 : 0;
+        let dy = downAt > upAt ? 1 : upAt > downAt ? -1 : 0;
+        const len = Math.hypot(dx, dy);
+        return len > 0 ? { dx: dx / len, dy: dy / len } : { dx: 0, dy: 0 };
+      }
+
+      function ownPlayer() {
+        return state.latest.players && state.latest.players[state.userId];
+      }
+
+      function updateInput() {
+        const phase = state.latest.phase || state.latest._phase;
+        if (phase !== "playing") return;
+        const byKey = keyDirection();
+        if (Math.abs(byKey.dx) + Math.abs(byKey.dy) > 0) {
+          sendMove(byKey.dx, byKey.dy);
+          return;
+        }
+        if (state.pointerActive && state.pointer) {
+          const player = ownPlayer();
+          if (player) {
+            const world = screenToWorld(state.pointer.x, state.pointer.y);
+            const dx = world.x - player.x;
+            const dy = world.y - player.y;
+            const len = Math.hypot(dx, dy);
+            if (len > 8) sendMove(dx / len, dy / len);
+          }
+        }
+      }
+
+      function view() {
+        const latest = state.latest || {};
+        const world = latest.world || { w: 1600, h: 1000 };
+        const camera = state.camera || { x: world.w / 2, y: world.h / 2 };
+        const cx = camera.x;
+        const cy = camera.y;
+        const scale = Math.min(canvas.width / 760, canvas.height / 520);
+        return { world, scale, ox: canvas.width / 2 - cx * scale, oy: canvas.height / 2 - cy * scale };
+      }
+
+      function worldToScreen(x, y) {
+        const v = view();
+        return { x: x * v.scale + v.ox, y: y * v.scale + v.oy };
+      }
+
+      function screenToWorld(x, y) {
+        const rect = canvas.getBoundingClientRect();
+        const dprX = canvas.width / rect.width;
+        const dprY = canvas.height / rect.height;
+        const sx = (x - rect.left) * dprX;
+        const sy = (y - rect.top) * dprY;
+        const v = view();
+        return { x: (sx - v.ox) / v.scale, y: (sy - v.oy) / v.scale };
+      }
+
+      function render() {
+        resizeCanvas();
+        updateInput();
+        updateDisplay();
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        const v = view();
+        drawGrid(v);
+        drawFoods(v);
+        drawPlayers(v);
+        requestAnimationFrame(render);
+      }
+
+      function updateDisplay() {
+        const world = state.latest.world || { w: 1600, h: 1000 };
+        const own = ownPlayer();
+        const target = own || { x: world.w / 2, y: world.h / 2 };
+        const scale = Math.min(canvas.width / 760, canvas.height / 520) || 1;
+        const viewportWorldW = canvas.width / scale;
+        const viewportWorldH = canvas.height / scale;
+        const minX = viewportWorldW / 2;
+        const maxX = world.w - viewportWorldW / 2;
+        const minY = viewportWorldH / 2;
+        const maxY = world.h - viewportWorldH / 2;
+        state.camera = {
+          x: minX > maxX ? world.w / 2 : Math.max(minX, Math.min(maxX, target.x || world.w / 2)),
+          y: minY > maxY ? world.h / 2 : Math.max(minY, Math.min(maxY, target.y || world.h / 2)),
+        };
+      }
+
+      function drawGrid(v) {
+        ctx.save();
+        ctx.fillStyle = "#071019";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.strokeStyle = "rgba(148, 182, 210, .08)";
+        ctx.lineWidth = 1;
+        const step = 80 * v.scale;
+        const startX = v.ox % step;
+        const startY = v.oy % step;
+        for (let x = startX; x < canvas.width; x += step) {
+          ctx.beginPath();
+          ctx.moveTo(x, 0);
+          ctx.lineTo(x, canvas.height);
+          ctx.stroke();
+        }
+        for (let y = startY; y < canvas.height; y += step) {
+          ctx.beginPath();
+          ctx.moveTo(0, y);
+          ctx.lineTo(canvas.width, y);
+          ctx.stroke();
+        }
+        const a = worldToScreen(0, 0);
+        const b = worldToScreen(v.world.w, v.world.h);
+        ctx.strokeStyle = "rgba(110, 231, 168, .45)";
+        ctx.lineWidth = 3;
+        ctx.strokeRect(a.x, a.y, b.x - a.x, b.y - a.y);
+        ctx.restore();
+      }
+
+      function drawFoods(v) {
+        ctx.save();
+        for (const food of state.latest.foods || []) {
+          const p = worldToScreen(food.x, food.y);
+          if (p.x < -20 || p.y < -20 || p.x > canvas.width + 20 || p.y > canvas.height + 20) continue;
+          const r = Math.max(2.6, Math.min(7.2, food.r * v.scale * 1.06));
+          ctx.beginPath();
+          ctx.fillStyle = "rgba(226, 207, 150, .62)";
+          ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+
+      function drawPlayers(v) {
+        const players = state.latest.players || {};
+        for (const [uid, player] of Object.entries(players)) {
+          const p = worldToScreen(player.x, player.y);
+          const r = Math.max(8, (player.r || 16) * v.scale);
+          ctx.save();
+          ctx.beginPath();
+          ctx.fillStyle = player.color || "#6ee7a8";
+          ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+          ctx.fill();
+          if (uid === state.userId) {
+            ctx.lineWidth = 4;
+            ctx.strokeStyle = "#ffffff";
+            ctx.stroke();
+          }
+          ctx.fillStyle = "#e8f1f8";
+          ctx.font = "12px ui-monospace, monospace";
+          ctx.textAlign = "center";
+          ctx.fillText(player.name || uid, p.x, p.y - r - 8);
+          ctx.restore();
+        }
+      }
+
+      window.addEventListener("resize", resizeCanvas);
+      window.addEventListener("keydown", (event) => {
+        const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
+        if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "w", "a", "s", "d"].includes(key)) {
+          event.preventDefault();
+          state.keys.add(key);
+          state.keyDownAt[key] = performance.now();
+        }
+        if (key === " ") {
+          event.preventDefault();
+          sendAction("BOOST");
+        }
+      });
+      window.addEventListener("keyup", (event) => {
+        const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
+        state.keys.delete(key);
+        delete state.keyDownAt[key];
+        if (state.keys.size === 0 && !state.pointerActive) sendMove(0, 0, true);
+      });
+      canvas.addEventListener("pointermove", (event) => {
+        if (state.pointerActive) state.pointer = { x: event.clientX, y: event.clientY };
+      });
+      canvas.addEventListener("pointerdown", (event) => {
+        state.pointerActive = true;
+        state.pointer = { x: event.clientX, y: event.clientY };
+        canvas.setPointerCapture?.(event.pointerId);
+      });
+      canvas.addEventListener("pointerup", (event) => {
+        state.pointerActive = false;
+        state.pointer = null;
+        canvas.releasePointerCapture?.(event.pointerId);
+        if (state.keys.size === 0) sendMove(0, 0, true);
+      });
+      canvas.addEventListener("pointercancel", () => {
+        state.pointerActive = false;
+        state.pointer = null;
+        if (state.keys.size === 0) sendMove(0, 0, true);
+      });
+      canvas.addEventListener("pointerleave", () => {
+        state.pointerActive = false;
+        state.pointer = null;
+        if (state.keys.size === 0) sendMove(0, 0, true);
+      });
+      window.addEventListener("blur", () => {
+        state.keys.clear();
+        state.keyDownAt = {};
+        state.pointerActive = false;
+        state.pointer = null;
+        sendMove(0, 0, true);
+      });
+      document.addEventListener("visibilitychange", () => {
+        if (!document.hidden) return;
+        state.keys.clear();
+        state.keyDownAt = {};
+        state.pointerActive = false;
+        state.pointer = null;
+        sendMove(0, 0, true);
+      });
+
+      $("connect-btn").addEventListener("click", connect);
+      $("disconnect-btn").addEventListener("click", disconnect);
+      $("start-btn").addEventListener("click", () => {
+        if (state.role !== "host") {
+          log("Only the host can start.", "warn");
+          return;
+        }
+        sendAction("START");
+      });
+      $("copy-host-btn").addEventListener("click", () => copyRoleLink("host"));
+      $("copy-client-btn").addEventListener("click", () => copyRoleLink("client"));
+      $("reset-room-btn").addEventListener("click", () => {
+        $("room-key").value = newRoomKey();
+      });
+
+      initForm();
+      $("start-btn").disabled = $("role-select").value !== "host";
+      $("role-select").addEventListener("change", () => {
+        $("start-btn").disabled = $("role-select").value !== "host";
+      });
+    }
+  </script>
+</body>
+</html>
