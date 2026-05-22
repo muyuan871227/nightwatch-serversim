@@ -1,0 +1,517 @@
+<!DOCTYPE html>
+<!--
+  NightWatch · 8P Coop Wave-Defense — server_sim edition (v8)
+
+  Standalone Sharky server_sim integration (no Sharky account / DB / game
+  page). Architecture per docs/standalone-server-sim-integration.md:
+
+    browser  → sends player_action (MOVE/STOP/ATTACK/START) to relay
+    relay    → forwards to sim-service
+    sim-svc  → runs window.__DELTA_GAME_CONFIG__.onAction/onTick (AUTHORITY)
+    relay    → broadcasts state_update to all browsers
+    browser  → renders the server state (dumb terminal)
+
+  Two independent <script> blocks:
+    ① LOGIC  — pure, DOM-free, defines __DELTA_GAME_CONFIG__. sim-service
+               fetches this HTML and runs this. NO clik, NO Phaser, NO DOM.
+    ② RENDER — browser-only (guarded by typeof document). WebSocket client
+               + plain-canvas renderer + input capture.
+
+  Why no clik/Phaser: server_sim moves the game loop + logic onto the
+  server. clik is a client-side engine that expects to own loop+logic+
+  render — that role vanishes under server authority. Render is a dumb
+  terminal → plain canvas, matching the proven server-sim-snake demo.
+
+  Hosted on Supabase Storage (public HTTPS URL) so sim-service can fetch
+  it. Players open that URL directly with ?room=&role=&user= params.
+
+  Hand-written by Claude per HARD RULE #0 (Bedrock Tokyo flake).
+-->
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>NightWatch · 8P Coop (server_sim)</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { width: 100%; height: 100%; background: #07090f; overflow: hidden;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: #e8f1f8; }
+  #canvas { display: block; width: 100vw; height: 100vh; }
+  #setup {
+    position: fixed; inset: 0; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 14px;
+    background: radial-gradient(circle at 50% 40%, #16203a, #07090f); z-index: 20;
+  }
+  #setup h1 { font-size: 30px; letter-spacing: 3px; color: #ffcc55; }
+  #setup .sub { font-size: 13px; color: #8fa6c0; max-width: 460px; text-align: center; line-height: 1.6; }
+  #setup .row { display: flex; gap: 8px; align-items: center; font-size: 13px; }
+  #setup input, #setup select {
+    background: #0e1830; border: 1px solid #2a3a5a; color: #e8f1f8;
+    padding: 6px 10px; border-radius: 5px; font: inherit; font-size: 13px;
+  }
+  #setup input { width: 220px; }
+  .btn {
+    background: #ffcc55; color: #1a1206; border: none; padding: 9px 22px;
+    border-radius: 6px; font: inherit; font-weight: 700; font-size: 14px; cursor: pointer;
+  }
+  .btn.ghost { background: #1e2a44; color: #cfe; }
+  #status {
+    position: fixed; top: 6px; left: 6px; padding: 4px 10px; background: rgba(0,0,0,.72);
+    color: #4ec9ff; font-size: 11px; border-radius: 4px; z-index: 10; pointer-events: none;
+  }
+  #logs {
+    position: fixed; bottom: 6px; left: 6px; width: 360px; max-height: 120px; overflow: hidden;
+    font-size: 10px; color: #6f87a8; z-index: 10; pointer-events: none;
+  }
+</style>
+</head>
+<body>
+<canvas id="canvas"></canvas>
+<div id="status">idle</div>
+<div id="logs"></div>
+
+<div id="setup">
+  <h1>NIGHTWATCH</h1>
+  <div class="sub">8-player coop wave-defense. Gather wood by day, defend the base
+    by night. Server-authoritative multiplayer — works across any browser / device.</div>
+  <div class="row"><label>Room</label><input id="f-room" autocomplete="off"></div>
+  <div class="row"><label>Name</label><input id="f-name" autocomplete="off"></div>
+  <div class="row">
+    <label>Role</label>
+    <select id="f-role"><option value="host">host</option><option value="client">client</option></select>
+  </div>
+  <div class="row">
+    <button class="btn" id="f-connect">Connect</button>
+    <button class="btn ghost" id="f-copy">Copy invite link</button>
+  </div>
+  <div class="sub" id="f-hint"></div>
+</div>
+
+<!-- ════════════════════════════════════════════════════════════════════
+     SCRIPT ① — LOGIC (pure, DOM-free). sim-service runs this.
+     ════════════════════════════════════════════════════════════════════ -->
+<script>
+(function defineMinConfig() {
+  'use strict';
+  window.__DELTA_GAME_CONFIG__ = {
+    id: 'nw-min', title: 'NW Min', capabilities: ['relay', 'server_sim'],
+    minPlayers: 1, maxPlayers: 8, tickRate: 30, snapshotRateHz: 20,
+    networkProfile: { class: 'realtime', authority: 'server_sim', usesContinuousTick: true, recommendedSnapshotRateHz: 20 },
+    initState: function () {
+      return { phase: 'lobby', _phase: 'lobby', players: {}, tick: 0, message: 'min' };
+    },
+    initPlayer: function (uid) { return { user_id: uid, x: 100, y: 100, dx: 0, dy: 0 }; },
+    onAction: function (state, action, uid) {
+      if (!state.players) state.players = {};
+      if (!state.players[uid]) state.players[uid] = { user_id: uid, x: 100, y: 100, dx: 0, dy: 0 };
+      var t = action && action.type;
+      if (t === 'START') { state.phase = 'playing'; state._phase = 'playing'; }
+      if (t === 'MOVE') { state.players[uid].dx = Number(action.dx) || 0; state.players[uid].dy = Number(action.dy) || 0; }
+      if (t === 'STOP') { state.players[uid].dx = 0; state.players[uid].dy = 0; }
+      return state;
+    },
+    onTick: function (state, dt) {
+      state.tick = (state.tick || 0) + 1;
+      if (state.phase === 'playing') {
+        for (var u in state.players) { var p = state.players[u]; p.x += (p.dx || 0) * 200 * dt; p.y += (p.dy || 0) * 200 * dt; }
+      }
+      return state;
+    },
+    buildSyncState: function (state) { return state; },
+  };
+})();
+</script>
+
+<!-- ════════════════════════════════════════════════════════════════════
+     SCRIPT ② — RENDER + WS (browser-only). sim-service skips this.
+     ════════════════════════════════════════════════════════════════════ -->
+<script>
+if (typeof document !== 'undefined') {
+  (function nightWatchClient() {
+    'use strict';
+    var $ = function (id) { return document.getElementById(id); };
+    var canvas = $('canvas'), ctx = canvas.getContext('2d');
+    var params = new URLSearchParams(location.search);
+
+    var RELAY = 'wss://sg-relay-1.sharky.gg/ws';
+    var SKILLS = ['life', 'shield', 'strength', 'speed'];
+    var SKILL_LABEL = { life: 'Life +10% HP', shield: 'Shield -10% dmg', strength: 'Strength +10% DPS', speed: 'Speed +10% move' };
+
+    var S = {
+      ws: null, userId: '', roomKey: '', role: 'host', name: '', gameUrl: '',
+      latest: { players: {}, trees: [], cows: [], zombies: [], meatDrops: [],
+                base: { hp: 500, hpMax: 500, level: 1 }, phase: 'lobby', innerPhase: 'day',
+                night: 1, wave: 0, phaseTimer: 0, publicWood: 0, publicXp: 0, tick: 0,
+                world: { w: 960, h: 720, baseX: 480, baseY: 360, baseR: 56, depositRange: 92 }, message: '' },
+      draw: {},                 // uid → {x,y} interpolated display positions
+      keys: {}, keyAt: {},
+      lastDir: { dx: 0, dy: 0 }, lastMoveAt: 0,
+      seq: 0, connected: false, bootstrapped: false,
+    };
+
+    function log(t, kind) {
+      var el = document.createElement('div');
+      el.textContent = '[' + new Date().toLocaleTimeString() + '] ' + t;
+      if (kind === 'bad') el.style.color = '#e06c6c';
+      if (kind === 'good') el.style.color = '#6ee7a8';
+      $('logs').appendChild(el);
+      while ($('logs').childNodes.length > 8) $('logs').removeChild($('logs').firstChild);
+    }
+    function setStatus(t) { $('status').textContent = t; }
+
+    // ─── Setup form ──────────────────────────────────────────────────
+    function newRoom() { return 'nw-' + Date.now().toString(36).slice(-5) + Math.random().toString(36).slice(2, 5); }
+    function defaultGameUrl() { return location.origin + location.pathname; }
+
+    function initForm() {
+      $('f-room').value = params.get('room') || newRoom();
+      $('f-role').value = params.get('role') === 'client' ? 'client' : 'host';
+      $('f-name').value = params.get('name') || ('P' + Math.random().toString(36).slice(2, 5));
+      updateHint();
+      $('f-role').addEventListener('change', updateHint);
+    }
+    function updateHint() {
+      $('f-hint').textContent = $('f-role').value === 'host'
+        ? 'You are the host. Connect, then share the invite link, then press Start.'
+        : 'You are joining. Connect and wait for the host to start.';
+    }
+    function inviteLink() {
+      var u = new URL(location.origin + location.pathname);
+      u.searchParams.set('room', $('f-room').value.trim());
+      u.searchParams.set('role', 'client');
+      return u.toString();
+    }
+
+    // ─── WebSocket ───────────────────────────────────────────────────
+    function connect() {
+      if (S.ws && S.ws.readyState === WebSocket.OPEN) return;
+      S.roomKey = $('f-room').value.trim();
+      S.role = $('f-role').value === 'host' ? 'host' : 'client';
+      S.name = $('f-name').value.trim() || ('P' + Math.random().toString(36).slice(2, 5));
+      S.userId = (params.get('user') || S.name) + '-' + Math.random().toString(36).slice(2, 6);
+      S.gameUrl = defaultGameUrl();
+      if (S.gameUrl.indexOf('http') !== 0) {
+        alert('This game must be opened from a public https:// URL (not file://) for server_sim to work.');
+        return;
+      }
+
+      var u = new URL(RELAY);
+      u.searchParams.set('room_key', S.roomKey);
+      u.searchParams.set('user_id', S.userId);
+      u.searchParams.set('name', S.name);
+      u.searchParams.set('role', S.role);
+      u.searchParams.set('sync_mode', 'server_sim');
+      u.searchParams.set('game_url', S.gameUrl);
+
+      log('connecting ' + RELAY + ' room=' + S.roomKey + ' role=' + S.role);
+      setStatus('connecting…');
+      var ws = new WebSocket(u.toString());
+      S.ws = ws;
+
+      ws.onopen = function () {
+        S.connected = true;
+        setStatus('connected · waiting bootstrap');
+        log('ws open', 'good');
+        setTimeout(function () { sendAction('JOIN'); }, 250);
+        $('setup').style.display = 'none';
+        startRender();
+      };
+      ws.onmessage = function (ev) {
+        var msg; try { msg = JSON.parse(ev.data); } catch (e) { return; }
+        handleMessage(msg);
+      };
+      ws.onerror = function () { log('ws error', 'bad'); };
+      ws.onclose = function (e) {
+        S.connected = false;
+        setStatus('disconnected code=' + e.code);
+        log('ws close code=' + e.code, 'bad');
+      };
+    }
+
+    function sendAction(type, extra) {
+      if (!S.ws || S.ws.readyState !== WebSocket.OPEN) return;
+      var payload = { type: type, input_id: S.userId + ':' + (++S.seq), role: S.role, host: S.role === 'host', name: S.name };
+      if (extra) for (var k in extra) payload[k] = extra[k];
+      S.ws.send(JSON.stringify({ type: 'player_action', payload: payload }));
+    }
+
+    function handleMessage(msg) {
+      var type = msg && msg.type, payload = (msg && msg.payload) || {};
+      if (type === 'network_bootstrap') {
+        var mode = payload.authority_mode || payload.sync_mode || '-';
+        S.bootstrapped = true;
+        if (payload.sync_mode_downgraded) {
+          log('DOWNGRADED: ' + (payload.sync_mode_downgrade_reason || '?'), 'bad');
+          setStatus('⚠ server_sim downgraded — ' + (payload.sync_mode_downgrade_reason || ''));
+        } else {
+          log('bootstrap: ' + mode, 'good');
+          setStatus('server_sim active · ' + S.role);
+        }
+        return;
+      }
+      if (type === 'state_update') {
+        var next = payload.state || payload;
+        if (next && typeof next === 'object') S.latest = next;
+        return;
+      }
+      if (type === 'room_snapshot') { return; }
+      if (type === 'pong') { return; }
+      if (type === 'error') { log('relay error: ' + (payload.message || JSON.stringify(payload)), 'bad'); }
+    }
+
+    // ─── Input ───────────────────────────────────────────────────────
+    function keyDir() {
+      var L = Math.max(S.keyAt.arrowleft || 0, S.keyAt.a || 0);
+      var R = Math.max(S.keyAt.arrowright || 0, S.keyAt.d || 0);
+      var U = Math.max(S.keyAt.arrowup || 0, S.keyAt.w || 0);
+      var D = Math.max(S.keyAt.arrowdown || 0, S.keyAt.s || 0);
+      var dx = R > L ? 1 : L > R ? -1 : 0;
+      var dy = D > U ? 1 : U > D ? -1 : 0;
+      var len = Math.hypot(dx, dy);
+      return len > 0 ? { dx: dx / len, dy: dy / len } : { dx: 0, dy: 0 };
+    }
+    function sendMove(dx, dy, force) {
+      var now = performance.now();
+      var changed = Math.abs(dx - S.lastDir.dx) > 0.05 || Math.abs(dy - S.lastDir.dy) > 0.05;
+      if (!force && !changed && now - S.lastMoveAt < 150) return;
+      S.lastDir = { dx: dx, dy: dy }; S.lastMoveAt = now;
+      sendAction(Math.abs(dx) + Math.abs(dy) < 0.01 ? 'STOP' : 'MOVE', { dx: dx, dy: dy });
+    }
+    function pollInput() {
+      if (S.latest.phase !== 'playing') return;
+      var d = keyDir();
+      if (Math.abs(d.dx) + Math.abs(d.dy) > 0) sendMove(d.dx, d.dy);
+    }
+    window.addEventListener('keydown', function (e) {
+      var k = e.key.length === 1 ? e.key.toLowerCase() : e.key.toLowerCase();
+      if (['arrowleft', 'arrowright', 'arrowup', 'arrowdown', 'w', 'a', 's', 'd'].indexOf(k) >= 0) {
+        e.preventDefault();
+        if (!S.keyAt[k]) S.keyAt[k] = performance.now();
+        S.keys[k] = true;
+      }
+      if (k === ' ' || k === 'j') { e.preventDefault(); sendAction('ATTACK', { facing: lastFacing() }); }
+      if (k === 'enter') {
+        if (S.latest.phase === 'lobby' && S.role === 'host') sendAction('START');
+        else if ((S.latest.phase === 'won' || S.latest.phase === 'lost') && S.role === 'host') sendAction('RESTART');
+      }
+      if (k === 'q') sendAction('UPGRADE_BASE');
+      if (k === 'r') sendAction('UPGRADE_SWORD');
+      if (S.latest.innerPhase === 'skillpick') {
+        if (k === '1') sendAction('PICK_SKILL', { skill: 'life' });
+        if (k === '2') sendAction('PICK_SKILL', { skill: 'shield' });
+        if (k === '3') sendAction('PICK_SKILL', { skill: 'strength' });
+        if (k === '4') sendAction('PICK_SKILL', { skill: 'speed' });
+      }
+    });
+    window.addEventListener('keyup', function (e) {
+      var k = e.key.length === 1 ? e.key.toLowerCase() : e.key.toLowerCase();
+      delete S.keys[k]; delete S.keyAt[k];
+      if (Object.keys(S.keys).length === 0) sendMove(0, 0, true);
+    });
+    window.addEventListener('blur', function () { S.keys = {}; S.keyAt = {}; sendMove(0, 0, true); });
+    document.addEventListener('visibilitychange', function () {
+      if (document.hidden) { S.keys = {}; S.keyAt = {}; sendMove(0, 0, true); }
+    });
+    function lastFacing() {
+      var me = S.latest.players && S.latest.players[S.userId];
+      return me ? (me.facing || 0) : 0;
+    }
+
+    // ─── Render ──────────────────────────────────────────────────────
+    function resize() {
+      var dpr = Math.max(1, Math.min(2, window.devicePixelRatio || 1));
+      canvas.width = Math.floor(window.innerWidth * dpr);
+      canvas.height = Math.floor(window.innerHeight * dpr);
+    }
+    window.addEventListener('resize', resize);
+
+    function startRender() { resize(); requestAnimationFrame(render); }
+
+    function render() {
+      pollInput();
+      var st = S.latest, wd = st.world || { w: 960, h: 720, baseX: 480, baseY: 360, baseR: 56, depositRange: 92 };
+      var scale = Math.min(canvas.width / wd.w, canvas.height / wd.h);
+      var ox = (canvas.width - wd.w * scale) / 2, oy = (canvas.height - wd.h * scale) / 2;
+      function sx(x) { return ox + x * scale; }
+      function sy(y) { return oy + y * scale; }
+
+      ctx.fillStyle = '#07090f';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      // playfield
+      ctx.fillStyle = (st.innerPhase === 'night') ? '#0c1024' : '#101a30';
+      ctx.fillRect(ox, oy, wd.w * scale, wd.h * scale);
+
+      // deposit ring + base
+      ctx.strokeStyle = 'rgba(120,90,50,.5)'; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.arc(sx(wd.baseX), sy(wd.baseY), wd.depositRange * scale, 0, 6.2832); ctx.stroke();
+      ctx.fillStyle = '#8b5e3c';
+      ctx.beginPath(); ctx.arc(sx(wd.baseX), sy(wd.baseY), wd.baseR * scale, 0, 6.2832); ctx.fill();
+      ctx.strokeStyle = '#ffaa55'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(sx(wd.baseX), sy(wd.baseY), wd.baseR * scale, 0, 6.2832); ctx.stroke();
+      // base hp bar
+      var bpct = st.base ? clamp01(st.base.hp / st.base.hpMax) : 1;
+      ctx.fillStyle = '#222';
+      ctx.fillRect(sx(wd.baseX) - 46, sy(wd.baseY) - wd.baseR * scale - 16, 92, 7);
+      ctx.fillStyle = bpct > 0.5 ? '#40c060' : bpct > 0.25 ? '#e0c040' : '#c04040';
+      ctx.fillRect(sx(wd.baseX) - 46, sy(wd.baseY) - wd.baseR * scale - 16, 92 * bpct, 7);
+
+      // trees
+      var i, arr = st.trees || [];
+      for (i = 0; i < arr.length; i++) {
+        var tr = arr[i];
+        if (!tr.alive) { ctx.fillStyle = '#3a2a18'; dot(sx(tr.x), sy(tr.y), 5 * scale); continue; }
+        ctx.fillStyle = '#654321'; ctx.fillRect(sx(tr.x) - 3, sy(tr.y) - 2, 6, 13 * scale);
+        ctx.fillStyle = '#2e7d32'; dot(sx(tr.x), sy(tr.y) - 9 * scale, 12 * scale);
+      }
+      // cows
+      arr = st.cows || [];
+      for (i = 0; i < arr.length; i++) {
+        if (!arr[i].alive) continue;
+        ctx.fillStyle = '#fff';
+        ctx.fillRect(sx(arr[i].x) - 9 * scale, sy(arr[i].y) - 6 * scale, 18 * scale, 12 * scale);
+      }
+      // meat
+      arr = st.meatDrops || [];
+      for (i = 0; i < arr.length; i++) { ctx.fillStyle = '#f4b6c2'; dot(sx(arr[i].x), sy(arr[i].y), 6 * scale); }
+      // zombies
+      arr = st.zombies || [];
+      for (i = 0; i < arr.length; i++) {
+        var z = arr[i];
+        ctx.fillStyle = z.kind === 'mega' ? '#2a4818' : z.kind === 'boss' ? '#4a7026' : '#88c060';
+        dot(sx(z.x), sy(z.y), z.r * scale);
+        ctx.fillStyle = '#ff2020';
+        dot(sx(z.x) - z.r * scale * 0.3, sy(z.y) - z.r * scale * 0.2, 2);
+        dot(sx(z.x) + z.r * scale * 0.3, sy(z.y) - z.r * scale * 0.2, 2);
+        if (z.hp < z.hpMax) {
+          ctx.fillStyle = '#222'; ctx.fillRect(sx(z.x) - z.r * scale, sy(z.y) - z.r * scale - 7, z.r * 2 * scale, 3);
+          ctx.fillStyle = '#ff4444'; ctx.fillRect(sx(z.x) - z.r * scale, sy(z.y) - z.r * scale - 7, z.r * 2 * scale * clamp01(z.hp / z.hpMax), 3);
+        }
+      }
+      // players — interpolate display pos toward server pos
+      var players = st.players || {};
+      for (var uid in players) {
+        var p = players[uid];
+        if (!S.draw[uid]) S.draw[uid] = { x: p.x, y: p.y };
+        var dp = S.draw[uid];
+        dp.x += (p.x - dp.x) * 0.35;
+        dp.y += (p.y - dp.y) * 0.35;
+        var px = sx(dp.x), py = sy(dp.y), pr = 14 * scale;
+        var mine = uid === S.userId;
+        ctx.globalAlpha = p.alive ? 1 : 0.25;
+        ctx.fillStyle = p.color || '#6ee7a8';
+        dot(px, py, pr);
+        ctx.strokeStyle = mine ? '#fff' : 'rgba(255,255,255,.4)'; ctx.lineWidth = mine ? 3 : 1.5;
+        ctx.beginPath(); ctx.arc(px, py, pr, 0, 6.2832); ctx.stroke();
+        // facing tick
+        ctx.strokeStyle = '#fff'; ctx.lineWidth = 3;
+        ctx.beginPath(); ctx.moveTo(px, py);
+        ctx.lineTo(px + Math.cos(p.facing || 0) * (pr + 7), py + Math.sin(p.facing || 0) * (pr + 7));
+        ctx.stroke();
+        // swing arc
+        if (p.swingFx > 0) {
+          ctx.strokeStyle = 'rgba(255,224,96,' + (p.swingFx * 4) + ')'; ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.arc(px, py, 58 * scale, (p.facing || 0) - 0.7, (p.facing || 0) + 0.7);
+          ctx.stroke();
+        }
+        ctx.globalAlpha = 1;
+        if (p.alive) {
+          var hpct = clamp01(p.hp / p.hpMax);
+          ctx.fillStyle = '#222'; ctx.fillRect(px - 16, py - pr - 9, 32, 4);
+          ctx.fillStyle = hpct > 0.5 ? '#60d040' : hpct > 0.25 ? '#e0c040' : '#d04040';
+          ctx.fillRect(px - 16, py - pr - 9, 32 * hpct, 4);
+        }
+        ctx.fillStyle = '#cfe'; ctx.font = '11px ui-monospace, monospace'; ctx.textAlign = 'center';
+        ctx.fillText((mine ? '▶ ' : '') + (p.name || uid).slice(0, 10), px, py - pr - 13);
+      }
+
+      drawHud(st);
+      requestAnimationFrame(render);
+    }
+
+    function dot(x, y, r) { ctx.beginPath(); ctx.arc(x, y, Math.max(1, r), 0, 6.2832); ctx.fill(); }
+    function clamp01(v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
+
+    function drawHud(st) {
+      ctx.textAlign = 'left';
+      ctx.font = '15px ui-monospace, monospace';
+      var phaseTxt = st.phase === 'lobby' ? 'LOBBY'
+        : st.phase === 'won' ? 'VICTORY' : st.phase === 'lost' ? 'BASE FALLEN'
+        : st.innerPhase === 'day' ? ('DAY ' + st.night)
+        : st.innerPhase === 'night' ? ('NIGHT ' + st.night + ' · wave ' + st.wave + '/3')
+        : 'SKILL PICK';
+      ctx.fillStyle = '#ffcc55';
+      ctx.fillText(phaseTxt, 14, 28);
+      ctx.fillStyle = '#cfe'; ctx.font = '12px ui-monospace, monospace';
+      if (st.phase === 'playing') ctx.fillText(Math.max(0, Math.ceil(st.phaseTimer || 0)) + 's', 14, 46);
+      ctx.fillText('public wood ' + (st.publicWood || 0) + ' · xp ' + (st.publicXp || 0), 14, 62);
+      if (st.base) {
+        ctx.textAlign = 'right';
+        ctx.fillStyle = '#ffcc55'; ctx.font = '15px ui-monospace, monospace';
+        ctx.fillText('Base HP ' + Math.ceil(st.base.hp) + '/' + st.base.hpMax, canvas.width - 14, 28);
+        ctx.fillStyle = '#cfe'; ctx.font = '12px ui-monospace, monospace';
+        ctx.fillText('lv' + st.base.level + ' (Q near base to upgrade)', canvas.width - 14, 46);
+        ctx.textAlign = 'left';
+      }
+      var me = st.players && st.players[S.userId];
+      if (me) {
+        ctx.fillStyle = '#cfe'; ctx.font = '12px ui-monospace, monospace';
+        var line = me.alive
+          ? ('HP ' + Math.ceil(me.hp) + ' · sword lv' + me.swordLevel + ' · wood ' + me.privateWood + ' · xp ' + me.privateXp + ' · meat ' + me.meat + ' · kills ' + me.kills)
+          : ('☠ DEAD — respawn ' + Math.max(0, Math.ceil(me.respawnTimer || 0)) + 's');
+        ctx.fillText(line, 14, canvas.height - 30);
+        ctx.fillText('skills  ' + SKILLS.map(function (k) { return k[0] + ':' + (me.skills[k] || 0); }).join('  '), 14, canvas.height - 14);
+      }
+      // center banner
+      ctx.textAlign = 'center';
+      if (st.phase === 'lobby') {
+        ctx.fillStyle = '#fff'; ctx.font = '26px ui-monospace, monospace';
+        ctx.fillText('NIGHTWATCH', canvas.width / 2, canvas.height / 2 - 30);
+        ctx.fillStyle = '#8fa6c0'; ctx.font = '13px ui-monospace, monospace';
+        var n = Object.keys(st.players || {}).length;
+        ctx.fillText(n + ' in room · ' + (S.role === 'host' ? 'press ENTER to start' : 'waiting for host'), canvas.width / 2, canvas.height / 2 + 4);
+      } else if (st.phase === 'won' || st.phase === 'lost') {
+        ctx.fillStyle = st.phase === 'won' ? '#6ee7a8' : '#e06c6c';
+        ctx.font = '30px ui-monospace, monospace';
+        ctx.fillText(st.phase === 'won' ? 'VICTORY ☀' : 'BASE FALLEN', canvas.width / 2, canvas.height / 2 - 20);
+        ctx.fillStyle = '#8fa6c0'; ctx.font = '13px ui-monospace, monospace';
+        if (S.role === 'host') ctx.fillText('press ENTER to restart', canvas.width / 2, canvas.height / 2 + 14);
+      } else if (st.innerPhase === 'skillpick') {
+        ctx.fillStyle = '#ffe48a'; ctx.font = '15px ui-monospace, monospace';
+        ctx.fillText('PICK A SKILL — press 1-4', canvas.width / 2, canvas.height / 2 - 40);
+        ctx.fillStyle = '#cfe'; ctx.font = '12px ui-monospace, monospace';
+        for (var i = 0; i < SKILLS.length; i++) {
+          ctx.fillText((i + 1) + '. ' + SKILL_LABEL[SKILLS[i]], canvas.width / 2, canvas.height / 2 - 16 + i * 17);
+        }
+      }
+      if (st.message) {
+        ctx.fillStyle = 'rgba(207,231,248,.7)'; ctx.font = '12px ui-monospace, monospace';
+        ctx.fillText(st.message, canvas.width / 2, 24);
+      }
+      ctx.textAlign = 'left';
+      ctx.fillStyle = 'rgba(143,166,192,.6)'; ctx.font = '11px ui-monospace, monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText('WASD move · Space attack · Q upgrade base · R upgrade sword · 1-4 skill', canvas.width / 2, canvas.height - 8);
+      ctx.textAlign = 'left';
+    }
+
+    // ─── Wire up ─────────────────────────────────────────────────────
+    $('f-connect').addEventListener('click', connect);
+    $('f-copy').addEventListener('click', function () {
+      var link = inviteLink();
+      if (navigator.clipboard) navigator.clipboard.writeText(link).then(
+        function () { log('invite link copied', 'good'); },
+        function () { log(link); });
+      else log(link);
+    });
+    initForm();
+
+    // auto-connect if URL already carries a room (came from an invite link)
+    if (params.get('room') && params.get('autoconnect') !== '0') {
+      setTimeout(connect, 400);
+    }
+  })();
+}
+</script>
+</body>
+</html>
